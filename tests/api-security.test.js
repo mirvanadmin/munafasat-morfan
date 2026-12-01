@@ -103,8 +103,8 @@ test('customer routes require a session and carry the authenticated customer ide
     assert.equal((await second.json()).id, 'customer-b');
 
     const protectedResource = await fetch(base + '/api/alerts', { headers: { 'x-test-session': 'customer-a' } });
-    assert.equal(protectedResource.status, 501);
-    assert.equal((await protectedResource.json()).error, 'customer_endpoint_not_implemented');
+    assert.equal(protectedResource.status, 200);
+    assert.deepEqual((await protectedResource.json()).items, []);
   });
 });
 
