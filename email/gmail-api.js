@@ -3,7 +3,7 @@ const SEND_URL = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send';
 
 function cleanHeader(value, label) {
   const text = String(value || '');
-  if (!text || /[\r\n]/.test(text)) throw new Error(\`Invalid email \${label}\`);
+  if (!text || /[\r\n]/.test(text)) throw new Error('Invalid email ' + label);
   return text;
 }
 
@@ -16,12 +16,12 @@ function buildRawMessage({ from, to, subject, text }) {
   const safeFrom = cleanHeader(from, 'sender');
   const safeTo = cleanHeader(to, 'recipient');
   const safeSubject = cleanHeader(subject, 'subject');
-  const encodedSubject = \`=?UTF-8?B?\${Buffer.from(safeSubject, 'utf8').toString('base64')}?=\`;
+  const encodedSubject = '=?UTF-8?B?' + Buffer.from(safeSubject, 'utf8').toString('base64') + '?=';
   const body = Buffer.from(String(text), 'utf8').toString('base64').replace(/.{1,76}/g, '$&\r\n').trim();
   const mime = [
-    \`From: MIRVAN TENDERS <\${safeFrom}>\`,
-    \`To: \${safeTo}\`,
-    \`Subject: \${encodedSubject}\`,
+    'From: MIRVAN TENDERS <' + safeFrom + '>',
+    'To: ' + safeTo,
+    'Subject: ' + encodedSubject,
     'MIME-Version: 1.0',
     'Content-Type: text/plain; charset=UTF-8',
     'Content-Transfer-Encoding: base64',
@@ -59,7 +59,7 @@ export function createGmailMailer({ env = process.env, fetchImpl = fetch, now = 
           grant_type: 'refresh_token'
         })
       });
-      if (!response.ok) throw new Error(\`Google OAuth token refresh failed (HTTP \${response.status})\`);
+      if (!response.ok) throw new Error('Google OAuth token refresh failed (HTTP ' + response.status + ')');
       const data = await response.json();
       if (!data.access_token || !Number.isFinite(Number(data.expires_in))) {
         throw new Error('Google OAuth returned an invalid access token response');
@@ -84,12 +84,12 @@ export function createGmailMailer({ env = process.env, fetchImpl = fetch, now = 
       const response = await fetchImpl(SEND_URL, {
         method: 'POST',
         headers: {
-          authorization: \`Bearer \${token}\`,
+          authorization: 'Bearer ' + token,
           'content-type': 'application/json'
         },
         body: JSON.stringify({ raw: buildRawMessage({ from: config.from, to: recipient, subject, text }) })
       });
-      if (!response.ok) throw new Error(\`Gmail API message send failed (HTTP \${response.status})\`);
+      if (!response.ok) throw new Error('Gmail API message send failed (HTTP ' + response.status + ')');
       return response.json();
     }
   };
