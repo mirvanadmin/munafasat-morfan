@@ -3,6 +3,8 @@ import pg from 'pg';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {timingSafeEqual} from 'node:crypto';
+import {google} from 'googleapis';
 import {syncFurasOpportunities} from './furas-source.js';
 const app=express(),{Pool}=pg,__dirname=path.dirname(fileURLToPath(import.meta.url));
 const pool=new Pool({connectionString:process.env.DATABASE_URL,ssl:{rejectUnauthorized:false},max:5});
@@ -16,7 +18,41 @@ const demo=[
 {id:'DEMO-1046',title:'تأهيل وصيانة المباني والمرافق',entity:'جهة حكومية تجريبية',activity:'إنشاءات',city:'الدمام',estimated_value:5800000,publish_date:'2026-11-27',closing_date:'2026-12-30',status:'open',source:'demo'}
 ];
 async function init(){await pool.query(fs.readFileSync(path.join(__dirname,'schema.sql'),'utf8'));const c=await pool.query('select count(*)::int n from tenders');if(!c.rows[0].n){for(const t of demo)await pool.query('insert into tenders(id,title,entity,activity,city,estimated_value,publish_date,closing_date,status,source) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',[t.id,t.title,t.entity,t.activity,t.city,t.estimated_value,t.publish_date,t.closing_date,t.status,t.source]);}}
-app.get('/api/health',(q,s)=>s.json({ok:true,database:'connected',mode:'preview',sourceAdapters:{furas:'implemented',etimad:process.env.ETIMAD_API_BASE?'configured':'awaiting_authorized_access'}}));
+app.get('/api/health',(q,s)=>s.json({ok:true,database:'connected',mode:'preview',sourceAdapters:{furas:'implemented',etimad:process.env.ETIMAD_API_BASE?'configured':'awaiting_authorized_access'},emailAdapter:['GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','GOOGLE_REFRESH_TOKEN','GMAIL_FROM','EMAIL_API_TOKEN'].every(k=>!!process.env[k])?'configured':'awaiting_configuration'}));
+
+app.post('/api/admin/email/send',async(q,s)=>{
+  const expected=process.env.EMAIL_API_TOKEN||'';
+  const supplied=(q.get('authorization')||'').replace(/^Bearer\\s+/i,'');
+  const a=Buffer.from(supplied),b=Buffer.from(expected);
+  if(!expected||a.length!==b.length||!timingSafeEqual(a,b))return s.status(403).json({error:'forbidden'});
+  const {to,subject,text}=q.body||{};
+  if(typeof to!=='string'||!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(to)||typeof subject!=='string'||!subject.trim()||subject.length>200||typeof text!=='string'||!text.trim()||text.length>10000)return s.status(400).json({error:'invalid_email_payload'});
+  const required=['GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','GOOGLE_REFRESH_TOKEN','GMAIL_FROM'];
+  if(required.some(k=>!process.env[k]))return s.status(503).json({error:'gmail_not_configured'});
+  try{
+    const auth=new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID,process.env.GOOGLE_CLIENT_SECRET);
+    auth.setCredentials({refresh_token:process.env.GOOGLE_REFRESH_TOKEN});
+    const gmail=google.gmail({version:'v1',auth});
+    const cleanSubject=subject.replace(/[\\r\\n]/g,' ').trim();
+    const mime=[
+      'To: '+to,
+      'From: '+process.env.GMAIL_FROM,
+      'Subject: =?UTF-8?B?'+Buffer.from(cleanSubject,'utf8').toString('base64')+'?=',
+      'MIME-Version: 1.0',
+      'Content-Type: text/plain; charset=UTF-8',
+      'Content-Transfer-Encoding: base64',
+      '',
+      Buffer.from(text,'utf8').toString('base64')
+    ].join('\\r\\n');
+    const raw=Buffer.from(mime,'utf8').toString('base64url');
+    const result=await gmail.users.messages.send({userId:'me',requestBody:{raw}});
+    return s.status(200).json({ok:true,messageId:result.data.id});
+  }catch(e){
+    console.error('Gmail send failed:',e?.response?.data?.error?.message||e.message||'unknown error');
+    return s.status(502).json({error:'gmail_send_failed'});
+  }
+});
+
 app.get('/api/admin/sources/status',(q,s)=>s.json({furas:furasSyncState,etimad:process.env.ETIMAD_API_BASE?'configured':'awaiting_authorized_access'}));
 app.post('/api/admin/sources/furas/sync',async(q,s)=>{if(!process.env.SOURCE_SYNC_TOKEN||q.get('authorization')!==`Bearer ${process.env.SOURCE_SYNC_TOKEN}`)return s.status(403).json({error:'forbidden'});try{s.json(await runFurasSync());}catch(e){s.status(502).json({error:'furas_sync_failed',message:e.message});}});
 app.get('/api/tenders',async(q,s)=>{const {q:term='',activity='',city='',status=''}=q.query;const r=await pool.query("select * from tenders where ($1='' or title ilike '%'||$1||'%' or id ilike '%'||$1||'%') and ($2='' or activity=$2) and ($3='' or city=$3) and ($4='' or status=$4) order by publish_date desc nulls last",[term,activity,city,status]);s.json({items:r.rows,sourceMode:r.rows.some(x=>x.source==='demo')?'demo':'live'});});
