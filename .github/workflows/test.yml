@@ -14,6 +14,22 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/mirvan_test
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: mirvan_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -25,3 +41,7 @@ jobs:
         run: npm audit --omit=dev
       - name: Run automated tests
         run: npm test
+      - name: Validate Docker Compose configuration
+        run: docker compose config --quiet
+      - name: Build isolated API image
+        run: docker build -t mirvan-tenders-api:test .
