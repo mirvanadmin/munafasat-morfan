@@ -251,7 +251,7 @@ export function createApp({ pool, env = process.env, auth = null } = {}) {
       }
       const result = await pool.query(
         'insert into alert_rules(user_id,name,filters,channels) values($1,$2,$3,$4) returning id,name,filters,channels,enabled,created_at',
-        [req.customer.id, name, filters, channels]
+        [req.customer.id, name, filters, JSON.stringify(channels)]
       );
       res.status(201).json(result.rows[0]);
     } catch (error) { next(error); }
@@ -273,7 +273,7 @@ export function createApp({ pool, env = process.env, auth = null } = {}) {
       }
       const result = await pool.query(
         'update alert_rules set name=coalesce($3,name),filters=coalesce($4,filters),channels=coalesce($5,channels),enabled=coalesce($6,enabled) where id=$1 and user_id=$2 returning id,name,filters,channels,enabled,created_at',
-        [id, req.customer.id, name, filters, channels, enabled]
+        [id, req.customer.id, name, filters, channels === null ? null : JSON.stringify(channels), enabled]
       );
       if (!result.rowCount) return res.status(404).json({ error: 'not_found' });
       res.json(result.rows[0]);
