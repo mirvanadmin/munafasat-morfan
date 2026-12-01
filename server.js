@@ -51,8 +51,8 @@ export function createApp({ pool, env = process.env } = {}) {
     });
   }
 
-  app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'customer.html')));
-  app.get('/customer.html', (req, res) => res.sendFile(path.join(__dirname, 'customer.html')));
+  // This host is API-only. The customer preview remains on its separate static-site service.
+  app.get('/', (req, res) => res.json({ service: 'MIRVAN TENDERS API', status: 'available' }));
 
   app.get('/api/health', async (req, res) => {
     try {
