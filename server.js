@@ -3,7 +3,10 @@ import pg from 'pg';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { toNodeHandler, fromNodeHeaders } from 'better-auth/node';
+import { getMigrations } from 'better-auth/db/migration';
 import { hasValidBearerToken } from './auth.js';
+import { createCustomerAuth } from './customer-auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const { Pool } = pg;
@@ -18,9 +21,16 @@ const services = [
   { code: 'enterprise', name: 'تكاملات الشركات' }
 ];
 
-export function createApp({ pool, env = process.env } = {}) {
+function configuredOrigins(env) {
+  const values = String(env.CUSTOMER_APP_ORIGINS || '').split(',').map(value => value.trim()).filter(Boolean);
+  if (env.BETTER_AUTH_URL) values.push(new URL(env.BETTER_AUTH_URL).origin);
+  return new Set(values.map(value => new URL(value).origin));
+}
+
+export function createApp({ pool, env = process.env, auth = null } = {}) {
   if (!pool) throw new Error('A database pool is required');
   const app = express();
+  const allowedOrigins = configuredOrigins(env);
 
   app.disable('x-powered-by');
   app.use((req, res, next) => {
@@ -33,6 +43,30 @@ export function createApp({ pool, env = process.env } = {}) {
     if (req.path.startsWith('/api/')) res.set('Cache-Control', 'no-store');
     next();
   });
+
+  // Exact-origin CORS only. Credentials are never enabled for wildcard origins.
+  app.use((req, res, next) => {
+    const origin = req.get('origin');
+    if (origin) {
+      let normalized;
+      try { normalized = new URL(origin).origin; } catch {
+        return res.status(403).json({ error: 'origin_not_allowed' });
+      }
+      if (!allowedOrigins.has(normalized)) return res.status(403).json({ error: 'origin_not_allowed' });
+      res.set({
+        'Access-Control-Allow-Origin': normalized,
+        'Access-Control-Allow-Credentials': 'true',
+        'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type,Authorization',
+        'Vary': 'Origin'
+      });
+    }
+    if (req.method === 'OPTIONS') return res.sendStatus(204);
+    next();
+  });
+
+  // Better Auth consumes the request body itself; mount it before express.json().
+  if (auth) app.all('/api/auth/*', toNodeHandler(auth));
   app.use(express.json({ limit: '256kb', strict: true }));
 
   function requireAdmin(req, res, next) {
@@ -42,13 +76,25 @@ export function createApp({ pool, env = process.env } = {}) {
     next();
   }
 
-  // Customer-owned records remain disabled until a real, verified customer identity
-  // provider is integrated. Never fall back to a shared preview-user identity.
-  function requireCustomerIdentity(req, res) {
-    return res.status(503).json({
-      error: 'customer_auth_not_configured',
-      message: 'Customer account services are unavailable until secure sign-in is configured.'
-    });
+  async function requireCustomerIdentity(req, res, next) {
+    if (!auth) {
+      return res.status(503).json({
+        error: 'customer_auth_not_configured',
+        message: 'Customer account services are unavailable until secure sign-in is configured.'
+      });
+    }
+    try {
+      const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
+      if (!session?.user?.id) return res.status(401).json({ error: 'authentication_required' });
+      req.customer = {
+        id: String(session.user.id),
+        email: session.user.email || null,
+        name: session.user.name || null
+      };
+      next();
+    } catch {
+      return res.status(401).json({ error: 'authentication_required' });
+    }
   }
 
   // This host is API-only. The customer preview remains on its separate static-site service.
@@ -77,6 +123,10 @@ export function createApp({ pool, env = process.env } = {}) {
   });
 
   app.get('/api/services', (req, res) => res.json(services));
+
+  app.get('/api/customer/me', requireCustomerIdentity, (req, res) => {
+    res.json({ id: req.customer.id, email: req.customer.email, name: req.customer.name });
+  });
 
   app.get('/api/admin/sources/status', requireAdmin, (req, res) => {
     res.json({
@@ -131,8 +181,8 @@ export function createApp({ pool, env = process.env } = {}) {
     }
   });
 
-  // All customer-specific endpoints fail closed until authentication and ownership
-  // enforcement are implemented and tested. Public preview remains a separate static site.
+  // Customer endpoints require a verified session. Their data handlers remain closed
+  // until ownership-scoped CRUD tests are added for each resource.
   for (const route of [
     '/api/saved-searches', '/api/saved-searches/:id',
     '/api/alerts', '/api/alerts/:id',
@@ -140,12 +190,13 @@ export function createApp({ pool, env = process.env } = {}) {
     '/api/subscription', '/api/subscription/change',
     '/api/services/request', '/api/services/requests'
   ]) {
-    app.all(route, requireCustomerIdentity);
+    app.all(route, requireCustomerIdentity, (req, res) => {
+      res.status(501).json({ error: 'customer_endpoint_not_implemented' });
+    });
   }
 
   app.use((req, res) => res.status(404).json({ error: 'not_found' }));
   app.use((error, req, res, next) => {
-    // Do not expose SQL, connection strings, stack traces, or provider responses.
     console.error('API request failed:', error?.message || 'unknown error');
     if (res.headersSent) return next(error);
     res.status(500).json({ error: 'internal_error' });
@@ -154,8 +205,12 @@ export function createApp({ pool, env = process.env } = {}) {
   return app;
 }
 
-export async function initializeDatabase(pool) {
+export async function initializeDatabase(pool, auth = null) {
   await pool.query(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
+  if (auth) {
+    const { runMigrations } = await getMigrations(auth.options);
+    await runMigrations();
+  }
 }
 
 async function main() {
@@ -168,8 +223,9 @@ async function main() {
     idleTimeoutMillis: 30000
   });
   try {
-    await initializeDatabase(pool);
-    const app = createApp({ pool });
+    const auth = createCustomerAuth({ pool, env: process.env });
+    await initializeDatabase(pool, auth);
+    const app = createApp({ pool, env: process.env, auth });
     const port = Number(process.env.PORT || 3000);
     const server = app.listen(port, '0.0.0.0', () => console.log('MIRVAN TENDERS API listening'));
     const shutdown = async () => {
