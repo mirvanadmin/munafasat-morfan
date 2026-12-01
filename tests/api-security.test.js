@@ -73,3 +73,48 @@ test('public tenders and service catalogue remain read-only and available', asyn
     assert.ok((await services.json()).length > 0);
   });
 });
+
+test('customer routes require a session and carry the authenticated customer identity', async () => {
+  const auth = {
+    handler: async () => new Response('auth route ready'),
+    api: {
+      async getSession({ headers }) {
+        const id = headers.get('x-test-session');
+        return id ? { user: { id, email: `${id}@example.test`, name: id } } : null;
+      }
+    }
+  };
+  const app = createApp({
+    pool: fakePool(),
+    auth,
+    env: { CUSTOMER_APP_ORIGINS: 'http://localhost:3000' }
+  });
+
+  await withServer(app, async base => {
+    const anonymous = await fetch(base + '/api/customer/me');
+    assert.equal(anonymous.status, 401);
+
+    const first = await fetch(base + '/api/customer/me', { headers: { 'x-test-session': 'customer-a' } });
+    assert.equal(first.status, 200);
+    assert.equal((await first.json()).id, 'customer-a');
+
+    const second = await fetch(base + '/api/customer/me', { headers: { 'x-test-session': 'customer-b' } });
+    assert.equal(second.status, 200);
+    assert.equal((await second.json()).id, 'customer-b');
+
+    const protectedResource = await fetch(base + '/api/alerts', { headers: { 'x-test-session': 'customer-a' } });
+    assert.equal(protectedResource.status, 501);
+    assert.equal((await protectedResource.json()).error, 'customer_endpoint_not_implemented');
+  });
+});
+
+test('customer API rejects unapproved browser origins', async () => {
+  const app = createApp({
+    pool: fakePool(),
+    env: { CUSTOMER_APP_ORIGINS: 'https://approved.example' }
+  });
+  await withServer(app, async base => {
+    const response = await fetch(base + '/api/customer/me', { headers: { origin: 'https://unapproved.example' } });
+    assert.equal(response.status, 403);
+  });
+});
