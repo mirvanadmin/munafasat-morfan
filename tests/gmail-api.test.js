@@ -51,6 +51,7 @@ test('Gmail transport refreshes an OAuth token and sends a base64url MIME messag
   assert.match(mime, /Subject: =\?UTF-8\?B\?/);
   assert.match(mime, /Content-Transfer-Encoding: base64/);
   assert.match(mime, Buffer.from('افتح رابط التحقق', 'utf8').toString('base64'));
+  assert.match(mime, /\r\n\r\n/);
 });
 
 test('Gmail transport reuses an unexpired OAuth access token', async () => {
@@ -65,7 +66,7 @@ test('Gmail transport reuses an unexpired OAuth access token', async () => {
         return { ok: true, status: 200, json: async () => ({ access_token: 'access-token', expires_in: 3600 }) };
       }
       sendCalls += 1;
-      return { ok: true, status: 200, json: async () => ({ id: `message-${sendCalls}` }) };
+      return { ok: true, status: 200, json: async () => ({ id: 'message-id' }) };
     }
   });
 
@@ -81,7 +82,7 @@ test('Gmail transport rejects header injection and does not expose OAuth secrets
     fetchImpl: async () => ({ ok: false, status: 401, json: async () => ({}) })
   });
   await assert.rejects(
-    mailer.send({ to: 'customer@example.test\\r\\nBcc: attacker@example.test', subject: 'Verify', text: 'Link' }),
+    mailer.send({ to: 'customer@example.test\r\nBcc: attacker@example.test', subject: 'Verify', text: 'Link' }),
     /Invalid email recipient/
   );
   await assert.rejects(
