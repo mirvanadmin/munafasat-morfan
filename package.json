@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "sync:furas": "node scripts/sync-furas.js"
   },
   "dependencies": {
     "express": "^4.21.2",
