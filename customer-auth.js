@@ -23,6 +23,9 @@ export function createCustomerAuth({ pool, env = process.env } = {}) {
   }
 
   const testMode = env.NODE_ENV === 'test';
+  if (!testMode && !env.BETTER_AUTH_URL) {
+    throw new Error('BETTER_AUTH_URL must be configured explicitly outside tests');
+  }
   const baseURL = env.BETTER_AUTH_URL || undefined;
   const trustedOrigins = [...new Set([
     ...parseOrigins(env.CUSTOMER_APP_ORIGINS),
