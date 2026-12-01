@@ -42,7 +42,7 @@ export function createCustomerAuth({ pool, env = process.env, emailTransport = n
     trustedOrigins,
     emailAndPassword: {
       enabled: true,
-      // Production sign-up remains closed until all Gmail OAuth settings exist.
+      // Production sign-up requires configured Gmail OAuth plus an explicit activation flag.
       disableSignUp: !testMode && !(mailer.isConfigured && env.CUSTOMER_SIGNUP_ENABLED === 'true'),
       requireEmailVerification: !testMode,
       minPasswordLength: 12,
