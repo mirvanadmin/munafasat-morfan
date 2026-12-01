@@ -60,7 +60,7 @@ export function createCustomerAuth({ pool, env = process.env, emailTransport = n
             url,
             '',
             'إذا لم تطلب إعادة التعيين، فتجاهل هذه الرسالة.'
-          ].join('\\n')
+          ].join('\n')
         });
       }
     },
@@ -78,7 +78,7 @@ export function createCustomerAuth({ pool, env = process.env, emailTransport = n
             url,
             '',
             'إذا لم تنشئ حساباً في مرفان، فتجاهل هذه الرسالة.'
-          ].join('\\n')
+          ].join('\n')
         });
       }
     },
