@@ -58,6 +58,7 @@ test('web process does not expose repository source files or directory listings'
     assert.equal((await fetch(base + '/server.js')).status, 404);
     assert.equal((await fetch(base + '/schema.sql')).status, 404);
     assert.equal((await fetch(base + '/auth.js')).status, 404);
+    assert.equal((await fetch(base + '/customer.html')).status, 404);
   });
 });
 
