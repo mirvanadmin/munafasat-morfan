@@ -18,32 +18,40 @@ const demo=[
 {id:'DEMO-1046',title:'تأهيل وصيانة المباني والمرافق',entity:'جهة حكومية تجريبية',activity:'إنشاءات',city:'الدمام',estimated_value:5800000,publish_date:'2026-11-27',closing_date:'2026-12-30',status:'open',source:'demo'}
 ];
 async function init(){await pool.query(fs.readFileSync(path.join(__dirname,'schema.sql'),'utf8'));const c=await pool.query('select count(*)::int n from tenders');if(!c.rows[0].n){for(const t of demo)await pool.query('insert into tenders(id,title,entity,activity,city,estimated_value,publish_date,closing_date,status,source) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',[t.id,t.title,t.entity,t.activity,t.city,t.estimated_value,t.publish_date,t.closing_date,t.status,t.source]);}}
-app.get('/api/health',(q,s)=>s.json({ok:true,database:'connected',mode:'preview',sourceAdapters:{furas:'implemented',etimad:process.env.ETIMAD_API_BASE?'configured':'awaiting_authorized_access'},emailAdapter:['GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','GOOGLE_REFRESH_TOKEN','GMAIL_FROM','EMAIL_API_TOKEN'].every(k=>!!process.env[k])?'configured':'awaiting_configuration'}));
+function getGmailConfig(){
+  try {
+    const config = JSON.parse(process.env.GMAIL_CONFIG_JSON || '{}');
+    const {clientId, clientSecret, refreshToken, apiToken} = config;
+    if (![clientId, clientSecret, refreshToken, apiToken].every(v => typeof v === 'string' && v.trim())) return null;
+    return {clientId, clientSecret, refreshToken, apiToken};
+  } catch {
+    return null;
+  }
+}
+app.get('/api/health',(q,s)=>s.json({ok:true,database:'connected',mode:'preview',sourceAdapters:{furas:'implemented',etimad:process.env.ETIMAD_API_BASE?'configured':'awaiting_authorized_access'},emailAdapter:getGmailConfig()?'configured':'awaiting_configuration'}));
 
 app.post('/api/admin/email/send',async(q,s)=>{
-  const expected=process.env.EMAIL_API_TOKEN||'';
-  const supplied=(q.get('authorization')||'').replace(/^Bearer\\s+/i,'');
+  const config=getGmailConfig();
+  const supplied=(q.get('authorization')||'').replace(/^Bearer\s+/i,'');
+  const expected=config?.apiToken||'';
   const a=Buffer.from(supplied),b=Buffer.from(expected);
   if(!expected||a.length!==b.length||!timingSafeEqual(a,b))return s.status(403).json({error:'forbidden'});
   const {to,subject,text}=q.body||{};
-  if(typeof to!=='string'||!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(to)||typeof subject!=='string'||!subject.trim()||subject.length>200||typeof text!=='string'||!text.trim()||text.length>10000)return s.status(400).json({error:'invalid_email_payload'});
-  const required=['GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','GOOGLE_REFRESH_TOKEN','GMAIL_FROM'];
-  if(required.some(k=>!process.env[k]))return s.status(503).json({error:'gmail_not_configured'});
+  if(typeof to!=='string'||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)||typeof subject!=='string'||!subject.trim()||subject.length>200||typeof text!=='string'||!text.trim()||text.length>10000)return s.status(400).json({error:'invalid_email_payload'});
   try{
-    const auth=new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID,process.env.GOOGLE_CLIENT_SECRET);
-    auth.setCredentials({refresh_token:process.env.GOOGLE_REFRESH_TOKEN});
+    const auth=new google.auth.OAuth2(config.clientId,config.clientSecret);
+    auth.setCredentials({refresh_token:config.refreshToken});
     const gmail=google.gmail({version:'v1',auth});
-    const cleanSubject=subject.replace(/[\\r\\n]/g,' ').trim();
+    const cleanSubject=subject.replace(/[\r\n]/g,' ').trim();
     const mime=[
       'To: '+to,
-      'From: '+process.env.GMAIL_FROM,
       'Subject: =?UTF-8?B?'+Buffer.from(cleanSubject,'utf8').toString('base64')+'?=',
       'MIME-Version: 1.0',
       'Content-Type: text/plain; charset=UTF-8',
       'Content-Transfer-Encoding: base64',
       '',
       Buffer.from(text,'utf8').toString('base64')
-    ].join('\\r\\n');
+    ].join('\r\n');
     const raw=Buffer.from(mime,'utf8').toString('base64url');
     const result=await gmail.users.messages.send({userId:'me',requestBody:{raw}});
     return s.status(200).json({ok:true,messageId:result.data.id});
