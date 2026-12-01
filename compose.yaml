@@ -21,7 +21,7 @@ services:
       DATABASE_URL: postgres://mirvan:${POSTGRES_PASSWORD:-local-only-change-me}@db:5432/mirvan_tenders
       DATABASE_SSL: "false"
       SOURCE_SYNC_TOKEN: ${SOURCE_SYNC_TOKEN:-}
-      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET in .env}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-local-only-insecure-secret-change-before-use}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3000}
       CUSTOMER_APP_ORIGINS: ${CUSTOMER_APP_ORIGINS:-http://localhost:3000}
     ports:
