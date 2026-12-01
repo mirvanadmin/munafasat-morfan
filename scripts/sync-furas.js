@@ -1,5 +1,6 @@
 import pg from 'pg';
 import { syncFurasOpportunities } from '../furas-source.js';
+import { initializeDatabase } from '../server.js';
 
 const { Pool } = pg;
 
@@ -15,6 +16,7 @@ async function main() {
   });
 
   try {
+    await initializeDatabase(pool);
     const result = await syncFurasOpportunities(pool);
     console.log(JSON.stringify(result));
   } finally {
