@@ -2,40 +2,191 @@ import express from 'express';
 import pg from 'pg';
 import fs from 'node:fs';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
-import {syncFurasOpportunities} from './furas-source.js';
-import {hasValidBearerToken} from './auth.js';
-const app=express(),{Pool}=pg,__dirname=path.dirname(fileURLToPath(import.meta.url));
-const pool=new Pool({connectionString:process.env.DATABASE_URL,ssl:{rejectUnauthorized:false},max:5});
-app.use(express.json({limit:'1mb'}));app.use(express.static(__dirname));
-let furasSyncState={status:'not_started',lastRun:null,lastResult:null,error:null};
-let furasSyncRunning=false;
-function requireAdmin(req,res,next){if(!hasValidBearerToken(req.get('authorization'),process.env.SOURCE_SYNC_TOKEN))return res.status(403).json({error:'forbidden'});next();}
-async function runFurasSync(){if(furasSyncRunning)return {status:'already_running'};furasSyncRunning=true;furasSyncState={...furasSyncState,status:'running',error:null};try{const result=await syncFurasOpportunities(pool);furasSyncState={status:'success',lastRun:new Date().toISOString(),lastResult:result,error:null};return result;}catch(e){furasSyncState={...furasSyncState,status:'error',lastRun:new Date().toISOString(),error:String(e.message||e)};console.error('Furas sync failed:',e);throw e;}finally{furasSyncRunning=false;}}
-const demo=[
-{id:'DEMO-1048',title:'تشغيل وصيانة أنظمة تقنية المعلومات والدعم الفني',entity:'جهة حكومية تجريبية',activity:'تقنية المعلومات',city:'الرياض',estimated_value:2400000,publish_date:'2026-11-29',closing_date:'2026-12-22',status:'open',source:'demo'},
-{id:'DEMO-1047',title:'توريد أجهزة ومعدات مختبرية',entity:'جهة حكومية تجريبية',activity:'توريد',city:'جدة',estimated_value:850000,publish_date:'2026-11-28',closing_date:'2026-12-18',status:'open',source:'demo'},
-{id:'DEMO-1046',title:'تأهيل وصيانة المباني والمرافق',entity:'جهة حكومية تجريبية',activity:'إنشاءات',city:'الدمام',estimated_value:5800000,publish_date:'2026-11-27',closing_date:'2026-12-30',status:'open',source:'demo'}
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { hasValidBearerToken } from './auth.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const { Pool } = pg;
+
+const services = [
+  { code: 'boq', name: 'استخراج جداول الكميات BOQ' },
+  { code: 'docs', name: 'الحصول على وثائق المنافسة' },
+  { code: 'technical', name: 'التحليل الفني المتقدم' },
+  { code: 'reports', name: 'تقارير سوق مخصصة' },
+  { code: 'feasibility', name: 'دراسة جدوى المنافسة' },
+  { code: 'offer', name: 'إعداد مسودة العرض الفني' },
+  { code: 'enterprise', name: 'تكاملات الشركات' }
 ];
-async function init(){await pool.query(fs.readFileSync(path.join(__dirname,'schema.sql'),'utf8'));const c=await pool.query('select count(*)::int n from tenders');if(!c.rows[0].n){for(const t of demo)await pool.query('insert into tenders(id,title,entity,activity,city,estimated_value,publish_date,closing_date,status,source) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',[t.id,t.title,t.entity,t.activity,t.city,t.estimated_value,t.publish_date,t.closing_date,t.status,t.source]);}}
-app.get('/api/health',async(q,s)=>{try{await pool.query('select 1');s.json({ok:true,database:'connected',mode:'preview',sourceAdapters:{furas:'implemented',etimad:process.env.ETIMAD_API_BASE?'configured':'awaiting_authorized_access'}});}catch(e){s.status(503).json({ok:false,database:'unavailable'});}});
-app.get('/api/admin/sources/status',requireAdmin,(q,s)=>s.json({furas:furasSyncState,etimad:process.env.ETIMAD_API_BASE?'configured':'awaiting_authorized_access'}));
-app.post('/api/admin/sources/furas/sync',requireAdmin,async(q,s)=>{try{s.json(await runFurasSync());}catch(e){s.status(502).json({error:'furas_sync_failed',message:e.message});}});
-app.get('/api/tenders',async(q,s)=>{const {q:term='',activity='',city='',status=''}=q.query;const r=await pool.query("select * from tenders where ($1='' or title ilike '%'||$1||'%' or id ilike '%'||$1||'%') and ($2='' or activity=$2) and ($3='' or city=$3) and ($4='' or status=$4) order by publish_date desc nulls last",[term,activity,city,status]);s.json({items:r.rows,sourceMode:r.rows.some(x=>x.source==='demo')?'demo':'live'});});
-app.post('/api/tenders/import',requireAdmin,async(q,s)=>{const t=q.body;if(!t.id||!t.title)return s.status(400).json({error:'id and title required'});const r=await pool.query('insert into tenders(id,title,entity,activity,city,estimated_value,publish_date,closing_date,status,source,source_url,raw) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) on conflict(id) do update set title=excluded.title,entity=excluded.entity,activity=excluded.activity,city=excluded.city,estimated_value=excluded.estimated_value,publish_date=excluded.publish_date,closing_date=excluded.closing_date,status=excluded.status,source=excluded.source,source_url=excluded.source_url,raw=excluded.raw,updated_at=now() returning *',[t.id,t.title,t.entity||null,t.activity||null,t.city||null,t.estimated_value||null,t.publish_date||null,t.closing_date||null,t.status||'open',t.source||'manual',t.source_url||null,t.raw||{}]);await pool.query('insert into audit_events(event_type,details) values($1,$2)',['tender_upsert',{id:t.id}]);s.json(r.rows[0]);});
-app.get('/api/saved-searches',async(q,s)=>s.json((await pool.query("select * from saved_searches where user_id='preview-user' order by id desc")).rows));
-app.post('/api/saved-searches',async(q,s)=>{if(!q.body.name)return s.status(400).json({error:'name required'});s.status(201).json((await pool.query('insert into saved_searches(name,filters) values($1,$2) returning *',[q.body.name,q.body.filters||{}])).rows[0]);});
-app.delete('/api/saved-searches/:id',async(q,s)=>{await pool.query("delete from saved_searches where id=$1 and user_id='preview-user'",[q.params.id]);s.status(204).end();});
-app.get('/api/alerts',async(q,s)=>s.json((await pool.query("select * from alert_rules where user_id='preview-user' order by id desc")).rows));
-app.post('/api/alerts',async(q,s)=>{const b=q.body;if(!b.name)return s.status(400).json({error:'name required'});s.status(201).json((await pool.query('insert into alert_rules(name,filters,channels,enabled) values($1,$2,$3,$4) returning *',[b.name,b.filters||{},b.channels||['in_app'],b.enabled!==false])).rows[0]);});
-app.patch('/api/alerts/:id',async(q,s)=>s.json((await pool.query("update alert_rules set enabled=$1 where id=$2 and user_id='preview-user' returning *",[!!q.body.enabled,q.params.id])).rows[0]||{}));
-app.get('/api/notifications',async(q,s)=>s.json((await pool.query("select * from notifications where user_id='preview-user' order by id desc limit 100")).rows));
-app.post('/api/notifications/:id/read',async(q,s)=>{await pool.query("update notifications set read_at=now() where id=$1 and user_id='preview-user'",[q.params.id]);s.json({ok:true});});
-app.get('/api/subscription',async(q,s)=>s.json((await pool.query("select * from subscriptions where user_id='preview-user' order by id desc limit 1")).rows[0]||null));
-app.post('/api/subscription/change',(q,s)=>{if(!['basic','professional','business'].includes(q.body.plan_code))return s.status(400).json({error:'invalid plan'});s.status(202).json({status:'awaiting_payment_gateway',plan_code:q.body.plan_code,message:'لا يتم تفعيل الاشتراك أو تحصيل الأموال قبل ربط مزود دفع معتمد'});});
-app.get('/api/services',(q,s)=>s.json([{code:'boq',name:'استخراج جداول الكميات BOQ'},{code:'docs',name:'الحصول على وثائق المنافسة'},{code:'technical',name:'التحليل الفني المتقدم'},{code:'reports',name:'تقارير سوق مخصصة'},{code:'feasibility',name:'دراسة جدوى المنافسة'},{code:'offer',name:'إعداد مسودة العرض الفني'},{code:'enterprise',name:'تكاملات الشركات'}]));
-app.post('/api/services/request',async(q,s)=>{if(!q.body.service_code)return s.status(400).json({error:'service_code required'});s.status(201).json((await pool.query('insert into service_requests(service_code,details) values($1,$2) returning *',[q.body.service_code,q.body.details||{}])).rows[0]);});
-app.get('/api/services/requests',async(q,s)=>s.json((await pool.query("select * from service_requests where user_id='preview-user' order by id desc")).rows));
-app.get('/api/admin/status',requireAdmin,async(q,s)=>{const a=await pool.query('select (select count(*) from tenders)::int tenders,(select count(*) from alert_rules)::int alert_rules,(select count(*) from notifications)::int notifications,(select count(*) from service_requests)::int service_requests');s.json({...a.rows[0],database:'connected',etimadAdapter:process.env.ETIMAD_API_BASE?'configured':'not_configured',paymentAdapter:process.env.PAYMENT_API_KEY?'configured':'not_configured'});});
-app.use((e,q,s,n)=>{console.error(e);s.status(500).json({error:'internal_error'});});
-const port=process.env.PORT||3000;init().then(()=>{app.listen(port,'0.0.0.0',()=>console.log('MIRVAN API listening on '+port));if(process.env.FURAS_SYNC_ENABLED!=='false'){runFurasSync().catch(()=>{});setInterval(()=>runFurasSync().catch(()=>{}),6*60*60*1000).unref();}}).catch(e=>{console.error(e);process.exit(1)});
+
+export function createApp({ pool, env = process.env } = {}) {
+  if (!pool) throw new Error('A database pool is required');
+  const app = express();
+
+  app.disable('x-powered-by');
+  app.use((req, res, next) => {
+    res.set({
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'strict-origin-when-cross-origin',
+      'X-Frame-Options': 'DENY',
+      'Permissions-Policy': 'camera=(), microphone=(), geolocation=()'
+    });
+    if (req.path.startsWith('/api/')) res.set('Cache-Control', 'no-store');
+    next();
+  });
+  app.use(express.json({ limit: '256kb', strict: true }));
+
+  function requireAdmin(req, res, next) {
+    if (!hasValidBearerToken(req.get('authorization'), env.SOURCE_SYNC_TOKEN)) {
+      return res.status(401).json({ error: 'unauthorized' });
+    }
+    next();
+  }
+
+  // Customer-owned records remain disabled until a real, verified customer identity
+  // provider is integrated. Never fall back to a shared preview-user identity.
+  function requireCustomerIdentity(req, res) {
+    return res.status(503).json({
+      error: 'customer_auth_not_configured',
+      message: 'Customer account services are unavailable until secure sign-in is configured.'
+    });
+  }
+
+  app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'customer.html')));
+  app.get('/customer.html', (req, res) => res.sendFile(path.join(__dirname, 'customer.html')));
+
+  app.get('/api/health', async (req, res) => {
+    try {
+      await pool.query('select 1');
+      res.json({ ok: true, database: 'connected' });
+    } catch {
+      res.status(503).json({ ok: false, database: 'unavailable' });
+    }
+  });
+
+  app.get('/api/tenders', async (req, res, next) => {
+    try {
+      const { q: term = '', activity = '', city = '', status = '' } = req.query;
+      const result = await pool.query(
+        "select * from tenders where ($1='' or title ilike '%'||$1||'%' or id ilike '%'||$1||'%') and ($2='' or activity=$2) and ($3='' or city=$3) and ($4='' or status=$4) order by publish_date desc nulls last limit 500",
+        [String(term).slice(0, 200), String(activity).slice(0, 100), String(city).slice(0, 100), String(status).slice(0, 40)]
+      );
+      res.json({ items: result.rows, sourceMode: result.rows.some(row => row.source === 'demo') ? 'demo' : 'live' });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get('/api/services', (req, res) => res.json(services));
+
+  app.get('/api/admin/sources/status', requireAdmin, (req, res) => {
+    res.json({
+      furas: { mode: 'scheduled_job_required' },
+      etimad: env.ETIMAD_API_BASE ? 'configured_pending_adapter' : 'awaiting_authorized_access'
+    });
+  });
+
+  app.post('/api/admin/sources/furas/sync', requireAdmin, (req, res) => {
+    res.status(409).json({
+      error: 'scheduled_sync_only',
+      message: 'Run the dedicated sync:furas job; source synchronization is not run inside the web process.'
+    });
+  });
+
+  app.post('/api/tenders/import', requireAdmin, async (req, res, next) => {
+    try {
+      const tender = req.body;
+      if (!tender?.id || !tender?.title) return res.status(400).json({ error: 'id and title required' });
+      const result = await pool.query(
+        `insert into tenders
+          (id,title,entity,activity,city,estimated_value,publish_date,closing_date,status,source,source_url,raw)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+         on conflict(id) do update set
+          title=excluded.title, entity=excluded.entity, activity=excluded.activity,
+          city=excluded.city, estimated_value=excluded.estimated_value,
+          publish_date=excluded.publish_date, closing_date=excluded.closing_date,
+          status=excluded.status, source=excluded.source, source_url=excluded.source_url,
+          raw=excluded.raw, updated_at=now()
+         returning *`,
+        [String(tender.id).slice(0, 160), String(tender.title).slice(0, 1000),
+          tender.entity ?? null, tender.activity ?? null, tender.city ?? null,
+          tender.estimated_value ?? null, tender.publish_date ?? null, tender.closing_date ?? null,
+          tender.status || 'open', tender.source || 'manual', tender.source_url ?? null, tender.raw ?? {}]
+      );
+      await pool.query('insert into audit_events(actor,event_type,details) values($1,$2,$3)',
+        ['admin', 'tender_upsert', { id: String(tender.id).slice(0, 160) }]);
+      res.json(result.rows[0]);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get('/api/admin/status', requireAdmin, async (req, res, next) => {
+    try {
+      const result = await pool.query(
+        'select (select count(*) from tenders)::int tenders, (select count(*) from alert_rules)::int alert_rules, (select count(*) from notifications)::int notifications, (select count(*) from service_requests)::int service_requests'
+      );
+      res.json({ ...result.rows[0], database: 'connected' });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // All customer-specific endpoints fail closed until authentication and ownership
+  // enforcement are implemented and tested. Public preview remains a separate static site.
+  for (const route of [
+    '/api/saved-searches', '/api/saved-searches/:id',
+    '/api/alerts', '/api/alerts/:id',
+    '/api/notifications', '/api/notifications/:id/read',
+    '/api/subscription', '/api/subscription/change',
+    '/api/services/request', '/api/services/requests'
+  ]) {
+    app.all(route, requireCustomerIdentity);
+  }
+
+  app.use((req, res) => res.status(404).json({ error: 'not_found' }));
+  app.use((error, req, res, next) => {
+    // Do not expose SQL, connection strings, stack traces, or provider responses.
+    console.error('API request failed:', error?.message || 'unknown error');
+    if (res.headersSent) return next(error);
+    res.status(500).json({ error: 'internal_error' });
+  });
+
+  return app;
+}
+
+export async function initializeDatabase(pool) {
+  await pool.query(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
+}
+
+async function main() {
+  const ssl = process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: true } : undefined;
+  const pool = new Pool({
+    connectionString: process.env.DATABASE_URL,
+    ssl,
+    max: Number(process.env.DB_POOL_MAX || 5),
+    connectionTimeoutMillis: 10000,
+    idleTimeoutMillis: 30000
+  });
+  try {
+    await initializeDatabase(pool);
+    const app = createApp({ pool });
+    const port = Number(process.env.PORT || 3000);
+    const server = app.listen(port, '0.0.0.0', () => console.log('MIRVAN TENDERS API listening'));
+    const shutdown = async () => {
+      server.close(async () => {
+        await pool.end();
+        process.exit(0);
+      });
+    };
+    process.once('SIGTERM', shutdown);
+    process.once('SIGINT', shutdown);
+  } catch (error) {
+    console.error('API startup failed:', error?.message || 'unknown error');
+    await pool.end();
+    process.exit(1);
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  main();
+}
