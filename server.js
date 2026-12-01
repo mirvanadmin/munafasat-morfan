@@ -181,19 +181,181 @@ export function createApp({ pool, env = process.env, auth = null } = {}) {
     }
   });
 
-  // Customer endpoints require a verified session. Their data handlers remain closed
-  // until ownership-scoped CRUD tests are added for each resource.
-  for (const route of [
-    '/api/saved-searches', '/api/saved-searches/:id',
-    '/api/alerts', '/api/alerts/:id',
-    '/api/notifications', '/api/notifications/:id/read',
-    '/api/subscription', '/api/subscription/change',
-    '/api/services/request', '/api/services/requests'
-  ]) {
-    app.all(route, requireCustomerIdentity, (req, res) => {
-      res.status(501).json({ error: 'customer_endpoint_not_implemented' });
-    });
+  function isPlainObject(value) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
   }
+
+  function validRecordId(value) {
+    const id = Number(value);
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+  }
+
+  // Saved searches: user_id is always taken from the verified session, never the request body.
+  app.get('/api/saved-searches', requireCustomerIdentity, async (req, res, next) => {
+    try {
+      const result = await pool.query(
+        'select id, name, filters, created_at from saved_searches where user_id=$1 order by created_at desc limit 100',
+        [req.customer.id]
+      );
+      res.json({ items: result.rows });
+    } catch (error) { next(error); }
+  });
+
+  app.post('/api/saved-searches', requireCustomerIdentity, async (req, res, next) => {
+    try {
+      const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+      const filters = req.body?.filters === undefined ? {} : req.body.filters;
+      if (!name || name.length > 120 || !isPlainObject(filters) || JSON.stringify(filters).length > 50000) {
+        return res.status(400).json({ error: 'invalid_saved_search' });
+      }
+      const result = await pool.query(
+        'insert into saved_searches(user_id,name,filters) values($1,$2,$3) returning id,name,filters,created_at',
+        [req.customer.id, name, filters]
+      );
+      res.status(201).json(result.rows[0]);
+    } catch (error) { next(error); }
+  });
+
+  app.delete('/api/saved-searches/:id', requireCustomerIdentity, async (req, res, next) => {
+    try {
+      const id = validRecordId(req.params.id);
+      if (!id) return res.status(400).json({ error: 'invalid_id' });
+      const result = await pool.query(
+        'delete from saved_searches where id=$1 and user_id=$2 returning id',
+        [id, req.customer.id]
+      );
+      if (!result.rowCount) return res.status(404).json({ error: 'not_found' });
+      res.json({ deleted: true });
+    } catch (error) { next(error); }
+  });
+
+  // Alert channels remain in-app only; external messaging channels are not enabled.
+  app.get('/api/alerts', requireCustomerIdentity, async (req, res, next) => {
+    try {
+      const result = await pool.query(
+        'select id,name,filters,channels,enabled,created_at from alert_rules where user_id=$1 order by created_at desc limit 100',
+        [req.customer.id]
+      );
+      res.json({ items: result.rows });
+    } catch (error) { next(error); }
+  });
+
+  app.post('/api/alerts', requireCustomerIdentity, async (req, res, next) => {
+    try {
+      const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+      const filters = req.body?.filters === undefined ? {} : req.body.filters;
+      const channels = req.body?.channels === undefined ? ['in_app'] : req.body.channels;
+      if (!name || name.length > 120 || !isPlainObject(filters) || JSON.stringify(filters).length > 50000 ||
+          !Array.isArray(channels) || channels.length !== 1 || channels[0] !== 'in_app') {
+        return res.status(400).json({ error: 'invalid_alert_rule' });
+      }
+      const result = await pool.query(
+        'insert into alert_rules(user_id,name,filters,channels) values($1,$2,$3,$4) returning id,name,filters,channels,enabled,created_at',
+        [req.customer.id, name, filters, channels]
+      );
+      res.status(201).json(result.rows[0]);
+    } catch (error) { next(error); }
+  });
+
+  app.put('/api/alerts/:id', requireCustomerIdentity, async (req, res, next) => {
+    try {
+      const id = validRecordId(req.params.id);
+      if (!id) return res.status(400).json({ error: 'invalid_id' });
+      const name = req.body?.name === undefined ? null : (typeof req.body.name === 'string' ? req.body.name.trim() : '');
+      const filters = req.body?.filters === undefined ? null : req.body.filters;
+      const channels = req.body?.channels === undefined ? null : req.body.channels;
+      const enabled = req.body?.enabled === undefined ? null : req.body.enabled;
+      if ((name !== null && (!name || name.length > 120)) ||
+          (filters !== null && (!isPlainObject(filters) || JSON.stringify(filters).length > 50000)) ||
+          (channels !== null && (!Array.isArray(channels) || channels.length !== 1 || channels[0] !== 'in_app')) ||
+          (enabled !== null && typeof enabled !== 'boolean')) {
+        return res.status(400).json({ error: 'invalid_alert_rule' });
+      }
+      const result = await pool.query(
+        'update alert_rules set name=coalesce($3,name),filters=coalesce($4,filters),channels=coalesce($5,channels),enabled=coalesce($6,enabled) where id=$1 and user_id=$2 returning id,name,filters,channels,enabled,created_at',
+        [id, req.customer.id, name, filters, channels, enabled]
+      );
+      if (!result.rowCount) return res.status(404).json({ error: 'not_found' });
+      res.json(result.rows[0]);
+    } catch (error) { next(error); }
+  });
+
+  app.delete('/api/alerts/:id', requireCustomerIdentity, async (req, res, next) => {
+    try {
+      const id = validRecordId(req.params.id);
+      if (!id) return res.status(400).json({ error: 'invalid_id' });
+      const result = await pool.query(
+        'delete from alert_rules where id=$1 and user_id=$2 returning id',
+        [id, req.customer.id]
+      );
+      if (!result.rowCount) return res.status(404).json({ error: 'not_found' });
+      res.json({ deleted: true });
+    } catch (error) { next(error); }
+  });
+
+  app.get('/api/notifications', requireCustomerIdentity, async (req, res, next) => {
+    try {
+      const result = await pool.query(
+        'select id,tender_id,title,body,event_type,read_at,created_at from notifications where user_id=$1 order by created_at desc limit 100',
+        [req.customer.id]
+      );
+      res.json({ items: result.rows });
+    } catch (error) { next(error); }
+  });
+
+  app.post('/api/notifications/:id/read', requireCustomerIdentity, async (req, res, next) => {
+    try {
+      const id = validRecordId(req.params.id);
+      if (!id) return res.status(400).json({ error: 'invalid_id' });
+      const result = await pool.query(
+        'update notifications set read_at=coalesce(read_at,now()) where id=$1 and user_id=$2 returning id,read_at',
+        [id, req.customer.id]
+      );
+      if (!result.rowCount) return res.status(404).json({ error: 'not_found' });
+      res.json(result.rows[0]);
+    } catch (error) { next(error); }
+  });
+
+  app.get('/api/subscription', requireCustomerIdentity, async (req, res, next) => {
+    try {
+      const result = await pool.query(
+        'select id,plan_code,status,started_at,renews_at from subscriptions where user_id=$1 order by started_at desc nulls last,id desc limit 1',
+        [req.customer.id]
+      );
+      res.json({ subscription: result.rows[0] || null });
+    } catch (error) { next(error); }
+  });
+
+  // Subscription changes stay unavailable until a payment provider is configured.
+  app.post('/api/subscription/change', requireCustomerIdentity, (req, res) => {
+    res.status(503).json({ error: 'subscription_change_not_configured' });
+  });
+
+  app.post('/api/services/request', requireCustomerIdentity, async (req, res, next) => {
+    try {
+      const serviceCode = typeof req.body?.service_code === 'string' ? req.body.service_code : '';
+      const details = req.body?.details === undefined ? {} : req.body.details;
+      if (!services.some(service => service.code === serviceCode) || !isPlainObject(details) ||
+          JSON.stringify(details).length > 50000) {
+        return res.status(400).json({ error: 'invalid_service_request' });
+      }
+      const result = await pool.query(
+        'insert into service_requests(user_id,service_code,details) values($1,$2,$3) returning id,service_code,details,status,created_at',
+        [req.customer.id, serviceCode, details]
+      );
+      res.status(201).json(result.rows[0]);
+    } catch (error) { next(error); }
+  });
+
+  app.get('/api/services/requests', requireCustomerIdentity, async (req, res, next) => {
+    try {
+      const result = await pool.query(
+        'select id,service_code,details,status,quote_amount,created_at from service_requests where user_id=$1 order by created_at desc limit 100',
+        [req.customer.id]
+      );
+      res.json({ items: result.rows });
+    } catch (error) { next(error); }
+  });
 
   app.use((req, res) => res.status(404).json({ error: 'not_found' }));
   app.use((error, req, res, next) => {
