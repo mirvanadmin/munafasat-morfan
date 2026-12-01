@@ -1,1 +1,1 @@
-{"name":"mirvan-tenders-platform","version":"1.0.0","private":true,"type":"module","scripts":{"start":"node server.js"},"dependencies":{"express":"^4.21.2","pg":"^8.13.1"}}
+{"name":"mirvan-tenders-platform","version":"1.0.0","private":true,"type":"module","scripts":{"start":"node server.js"},"dependencies":{"express":"^4.21.2","pg":"^8.13.1","googleapis":"^144.0.0"}}
