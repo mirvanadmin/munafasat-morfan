@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS saved_searches (
   filters JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE saved_searches ALTER COLUMN user_id DROP DEFAULT;
 CREATE INDEX IF NOT EXISTS saved_searches_user_id_idx ON saved_searches(user_id);
 
 CREATE TABLE IF NOT EXISTS alert_rules (
@@ -34,6 +35,7 @@ CREATE TABLE IF NOT EXISTS alert_rules (
   enabled BOOLEAN NOT NULL DEFAULT true,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE alert_rules ALTER COLUMN user_id DROP DEFAULT;
 CREATE INDEX IF NOT EXISTS alert_rules_user_id_idx ON alert_rules(user_id);
 
 CREATE TABLE IF NOT EXISTS notifications (
@@ -46,6 +48,7 @@ CREATE TABLE IF NOT EXISTS notifications (
   read_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE notifications ALTER COLUMN user_id DROP DEFAULT;
 CREATE INDEX IF NOT EXISTS notifications_user_id_created_at_idx ON notifications(user_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS subscriptions (
@@ -58,6 +61,7 @@ CREATE TABLE IF NOT EXISTS subscriptions (
   payment_provider TEXT,
   external_ref TEXT
 );
+ALTER TABLE subscriptions ALTER COLUMN user_id DROP DEFAULT;
 CREATE INDEX IF NOT EXISTS subscriptions_user_id_idx ON subscriptions(user_id);
 
 CREATE TABLE IF NOT EXISTS service_requests (
@@ -69,6 +73,7 @@ CREATE TABLE IF NOT EXISTS service_requests (
   quote_amount NUMERIC,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE service_requests ALTER COLUMN user_id DROP DEFAULT;
 CREATE INDEX IF NOT EXISTS service_requests_user_id_created_at_idx ON service_requests(user_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS audit_events (
