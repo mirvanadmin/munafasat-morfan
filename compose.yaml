@@ -1,0 +1,45 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: mirvan_tenders
+      POSTGRES_USER: mirvan
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-only-change-me}
+    volumes:
+      - mirvan_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mirvan -d mirvan_tenders"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    build: .
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgres://mirvan:${POSTGRES_PASSWORD:-local-only-change-me}@db:5432/mirvan_tenders
+      DATABASE_SSL: "false"
+      SOURCE_SYNC_TOKEN: ${SOURCE_SYNC_TOKEN:-}
+    ports:
+      - "3000:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  furas-sync:
+    build: .
+    profiles: ["jobs"]
+    command: ["npm", "run", "sync:furas"]
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://mirvan:${POSTGRES_PASSWORD:-local-only-change-me}@db:5432/mirvan_tenders
+      DATABASE_SSL: "false"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+volumes:
+  mirvan_pgdata:
