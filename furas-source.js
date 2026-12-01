@@ -7,13 +7,13 @@ const FURAS_FIELDS = [
   'LASTRFPSELLDATE','CITYNAME','REGIONNAME','ENTITIESNAME','RFPPRICE'
 ].join(',');
 
-function dateOnly(milliseconds) {
+export function dateOnly(milliseconds) {
   if (milliseconds === null || milliseconds === undefined) return null;
   const value = new Date(Number(milliseconds));
   return Number.isNaN(value.getTime()) ? null : value.toISOString().slice(0, 10);
 }
 
-function mappedStatus(status) {
+export function mappedStatus(status) {
   if (status === 'Postponed') return 'postponed';
   if (status === 'Cancelled') return 'cancelled';
   if (status === 'Deleted') return 'closed';
