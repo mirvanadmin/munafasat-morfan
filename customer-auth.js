@@ -1,4 +1,5 @@
 import { betterAuth } from 'better-auth';
+import { createGmailMailer } from './email/gmail-api.js';
 
 function parseOrigins(value) {
   return String(value || '')
@@ -14,7 +15,7 @@ function parseOrigins(value) {
     });
 }
 
-export function createCustomerAuth({ pool, env = process.env } = {}) {
+export function createCustomerAuth({ pool, env = process.env, emailTransport = null } = {}) {
   if (!pool) throw new Error('A database pool is required for customer authentication');
 
   const secret = env.BETTER_AUTH_SECRET;
@@ -31,6 +32,7 @@ export function createCustomerAuth({ pool, env = process.env } = {}) {
     ...parseOrigins(env.CUSTOMER_APP_ORIGINS),
     ...(baseURL ? [new URL(baseURL).origin] : [])
   ])];
+  const mailer = emailTransport || createGmailMailer({ env });
 
   return betterAuth({
     appName: 'MIRVAN TENDERS',
@@ -40,17 +42,44 @@ export function createCustomerAuth({ pool, env = process.env } = {}) {
     trustedOrigins,
     emailAndPassword: {
       enabled: true,
-      disableSignUp: !testMode,
+      // Production sign-up remains closed until all Gmail OAuth settings exist.
+      disableSignUp: !testMode && !mailer.isConfigured,
       requireEmailVerification: !testMode,
       minPasswordLength: 12,
       maxPasswordLength: 128,
-      sendResetPassword: async () => {
-        throw new Error('Password reset email delivery is not configured');
+      revokeSessionsOnPasswordReset: true,
+      sendResetPassword: async ({ user, url }) => {
+        await mailer.send({
+          to: user.email,
+          subject: 'إعادة تعيين كلمة المرور - مرفان',
+          text: [
+            `مرحباً ${user.name || ''}`,
+            '',
+            'تلقّينا طلباً لإعادة تعيين كلمة المرور لحسابك في مرفان.',
+            'استخدم الرابط التالي لإتمام العملية:',
+            url,
+            '',
+            'إذا لم تطلب إعادة التعيين، فتجاهل هذه الرسالة.'
+          ].join('\\n')
+        });
       }
     },
     emailVerification: {
-      sendVerificationEmail: async () => {
-        throw new Error('Email verification delivery is not configured');
+      sendOnSignUp: true,
+      sendOnSignIn: true,
+      sendVerificationEmail: async ({ user, url }) => {
+        await mailer.send({
+          to: user.email,
+          subject: 'تأكيد البريد الإلكتروني - مرفان',
+          text: [
+            `مرحباً ${user.name || ''}`,
+            '',
+            'لتأكيد بريدك الإلكتروني وإكمال إنشاء حسابك في مرفان، افتح الرابط التالي:',
+            url,
+            '',
+            'إذا لم تنشئ حساباً في مرفان، فتجاهل هذه الرسالة.'
+          ].join('\\n')
+        });
       }
     },
     advanced: {
