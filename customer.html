@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>مرفان | بوابة العميل</title>
+<title>مرفان تندرز | MIRVAN TENDERS – بوابة العميل</title>
 <style>
 :root{--navy:#102b35;--navy2:#183d48;--gold:#bd995b;--goldbg:#f6f0e5;--ink:#20343a;--muted:#718087;--line:#e2e8e8;--bg:#f4f6f5;--white:#fff;--green:#287565}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:Tahoma,Arial,sans-serif}button,input,select{font:inherit}button{cursor:pointer}
@@ -55,7 +55,7 @@ function esc(v){return String(v??"—").replace(/[&<>"']/g,c=>({"&":"&amp;","<":
 function money(v){if(v===null||v===undefined||v==="")return "غير معلنة";let n=Number(v);return Number.isFinite(n)?n.toLocaleString("ar-SA")+" ريال":esc(v)}
 function date(v){if(!v)return "غير محدد";let d=new Date(v);return Number.isNaN(d.getTime())?esc(v):d.toLocaleDateString("ar-SA")}
 function toast(s){$("toast").textContent=s;$("toast").style.display="block";clearTimeout(window._toast);window._toast=setTimeout(()=>$("toast").style.display="none",2800)}
-async function loadTenders(){try{const r=await fetch("/api/tenders",{headers:{accept:"application/json"}});if(!r.ok)throw Error("api unavailable");const data=await r.json();if(Array.isArray(data.items)&&data.items.length){tenders=data.items;dataMode=data.sourceMode==="live"?"live":"demo";$("dataNotice").textContent=dataMode==="live"?"بيانات متصلة بالمصدر · معاينة تجريبية":"بيانات اختبار · معاينة تجريبية";return}}catch(e){}tenders=[...demoTenders];dataMode="demo";$("dataNotice").textContent="بيانات نموذجية للعرض فقط · ليست منافسات حقيقية"}
+async function loadTenders(){try{const r=await fetch("/api/tenders",{headers:{accept:"application/json"}});if(!r.ok)throw Error("api unavailable");const data=await r.json();if(Array.isArray(data.items)){tenders=data.items;dataMode=data.sourceMode==="live"?"live":"demo";$("dataNotice").textContent=dataMode==="live"?"بيانات متصلة بالمصدر · معاينة تجريبية":"بيانات اختبار · معاينة تجريبية";return}}catch(e){}tenders=[...demoTenders];dataMode="demo";$("dataNotice").textContent="بيانات نموذجية للعرض فقط · ليست منافسات حقيقية"}
 function serviceButtons(t){return services.slice(0,4).map(s=>'<button class="service-icon" data-service="'+s.code+'" data-tender="'+esc(t.id)+'" title="'+esc(s.name)+'">'+s.short+'</button>').join("")}
 function statusLabel(t){let s=String(t.status||"").toLowerCase();if(["closed","cancelled","deleted"].includes(s))return '<span class="status closed">مغلقة</span>';if(s==="postponed")return '<span class="status soon">مؤجلة</span>';return '<span class="status">متاحة للاستعراض</span>'}
 function metrics(){return '<div class="metrics"><div class="metric"><small>الفرص المعروضة</small><strong>'+tenders.length+'</strong></div><div class="metric"><small>المدن الظاهرة</small><strong>'+new Set(tenders.map(x=>x.city).filter(Boolean)).size+'</strong></div><div class="metric"><small>الخدمات المرتبطة</small><strong>'+services.length+'</strong></div><div class="metric"><small>قائمة متابعتك</small><strong>'+saved.length+'</strong></div></div>'}
